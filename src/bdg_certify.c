@@ -17,16 +17,25 @@
 
 /* ---- mode-character diagnostics (post-processing of an eigenvector) ---- */
 
-double irrep_bdg_electron_fraction(const double _Complex *evec, int L) {
-    if (!evec || L < 1) return -1.0;
+static double site_weight(int nc, const double _Complex *evec, int s) {
+    double w = 0.0;
+    for (int a = 0; a < nc; ++a) {
+        double _Complex z = evec[nc * s + a];
+        w += creal(z) * creal(z) + cimag(z) * cimag(z);
+    }
+    return w;
+}
+
+double irrep_bdg_electron_fraction(int nc, const double _Complex *evec, int L) {
+    if (!evec || L < 1 || nc < 2 || (nc & 1)) return -1.0;
     double e = 0.0, h = 0.0;
     for (int s = 0; s < L * L; ++s) {
-        for (int a = 0; a < 2; ++a) { /* particle components 0,1 */
-            double _Complex z = evec[4 * s + a];
+        for (int a = 0; a < nc / 2; ++a) { /* particle */
+            double _Complex z = evec[nc * s + a];
             e += creal(z) * creal(z) + cimag(z) * cimag(z);
         }
-        for (int a = 2; a < 4; ++a) { /* hole components 2,3 */
-            double _Complex z = evec[4 * s + a];
+        for (int a = nc / 2; a < nc; ++a) { /* hole */
+            double _Complex z = evec[nc * s + a];
             h += creal(z) * creal(z) + cimag(z) * cimag(z);
         }
     }
@@ -34,38 +43,91 @@ double irrep_bdg_electron_fraction(const double _Complex *evec, int L) {
     return tot > 0.0 ? e / tot : -1.0;
 }
 
-double irrep_bdg_core_weight(const double _Complex *evec, int L,
+double irrep_bdg_core_weight(int nc, const double _Complex *evec, int L,
                              double cx, double cy, double R) {
-    if (!evec || L < 1) return -1.0;
+    if (!evec || L < 1 || nc < 2) return -1.0;
     double core = 0.0, tot = 0.0;
     for (int ix = 0; ix < L; ++ix)
         for (int iy = 0; iy < L; ++iy) {
-            int s = ix * L + iy;
-            double w = 0.0;
-            for (int a = 0; a < 4; ++a) {
-                double _Complex z = evec[4 * s + a];
-                w += creal(z) * creal(z) + cimag(z) * cimag(z);
-            }
+            double w = site_weight(nc, evec, ix * L + iy);
             tot += w;
             if (hypot(ix - cx, iy - cy) <= R) core += w;
         }
     return tot > 0.0 ? core / tot : -1.0;
 }
 
-double irrep_bdg_participation(const double _Complex *evec, int L) {
-    if (!evec || L < 1) return -1.0;
+double irrep_bdg_participation(int nc, const double _Complex *evec, int L) {
+    if (!evec || L < 1 || nc < 2) return -1.0;
     int N = L * L;
     double s1 = 0.0, s2 = 0.0;
     for (int s = 0; s < N; ++s) {
-        double w = 0.0;
-        for (int a = 0; a < 4; ++a) {
-            double _Complex z = evec[4 * s + a];
-            w += creal(z) * creal(z) + cimag(z) * cimag(z);
-        }
+        double w = site_weight(nc, evec, s);
         s1 += w;
         s2 += w * w;
     }
     return s2 > 0.0 ? (s1 * s1) / ((double)N * s2) : -1.0;
+}
+
+double irrep_bdg_local_chern_marker(int nc, int L, double _Complex *H,
+                                    double rlo, double rhi) {
+    if (!H || L < 2 || nc < 2) return NAN;
+    int dim = nc * L * L;
+    double *ev = malloc((size_t)dim * sizeof(double));
+    double _Complex *V = malloc((size_t)dim * dim * sizeof(double _Complex));
+    if (!ev || !V) { free(ev); free(V); return NAN; }
+    if (irrep_hermitian_eigendecomp(dim, H, ev, V) != IRREP_OK) {
+        free(ev); free(V); return NAN;
+    }
+    /* projector onto occupied (E<0) states: P[i][j] = Σ_{E_n<0} V[i,n] conj(V[j,n]).
+       eigvecs row-major, column k for ev[k]: V[i*dim + k]. */
+    double _Complex *P = calloc((size_t)dim * dim, sizeof(double _Complex));
+    if (!P) { free(ev); free(V); return NAN; }
+    for (int n = 0; n < dim; ++n) {
+        if (ev[n] >= 0.0) continue;
+        for (int i = 0; i < dim; ++i) {
+            double _Complex vin = V[(size_t)i * dim + n];
+            for (int j = 0; j < dim; ++j)
+                P[(size_t)i * dim + j] += vin * conj(V[(size_t)j * dim + n]);
+        }
+    }
+    free(V);
+    /* position operators (site coordinates, repeated over Nambu components) */
+    double *X = malloc((size_t)dim * sizeof(double));
+    double *Y = malloc((size_t)dim * sizeof(double));
+    for (int s = 0; s < L * L; ++s) {
+        int ix = s / L, iy = s % L;
+        for (int a = 0; a < nc; ++a) { X[nc * s + a] = ix; Y[nc * s + a] = iy; }
+    }
+    /* B[j][l] = X[j] Y[l] (δ_jl − P[j][l]); BP = B·P; c(r) = -4π Im Σ_j P[r][j] BP[j][r]. */
+    double _Complex *B = malloc((size_t)dim * dim * sizeof(double _Complex));
+    for (int j = 0; j < dim; ++j)
+        for (int l = 0; l < dim; ++l)
+            B[(size_t)j * dim + l] = X[j] * Y[l] *
+                ((j == l ? 1.0 : 0.0) - P[(size_t)j * dim + l]);
+    double _Complex *BP = calloc((size_t)dim * dim, sizeof(double _Complex));
+    for (int i = 0; i < dim; ++i)
+        for (int k = 0; k < dim; ++k) {
+            double _Complex bik = B[(size_t)i * dim + k];
+            for (int j = 0; j < dim; ++j)
+                BP[(size_t)i * dim + j] += bik * P[(size_t)k * dim + j];
+        }
+    double cx = (L - 1) / 2.0, cy = (L - 1) / 2.0, sum = 0.0;
+    int cnt = 0;
+    for (int s = 0; s < L * L; ++s) {
+        int ix = s / L, iy = s % L;
+        double r = hypot(ix - cx, iy - cy);
+        if (r < rlo || r >= rhi) continue;
+        double _Complex md = 0.0;
+        for (int a = 0; a < nc; ++a) {
+            int rr = nc * s + a;
+            for (int j = 0; j < dim; ++j)
+                md += P[(size_t)rr * dim + j] * BP[(size_t)j * dim + rr];
+        }
+        sum += -4.0 * M_PI * cimag(md);
+        cnt++;
+    }
+    free(ev); free(P); free(X); free(Y); free(B); free(BP);
+    return cnt ? sum / cnt : NAN;
 }
 
 /* ---- bulk topological invariant (2D BdG Chern via FHS) ---- */

@@ -34,28 +34,54 @@
 extern "C" {
 #endif
 
-/** @brief Electron (particle) weight fraction of a BdG eigenvector in the
- *  `bdg_skyrmion` 4-component Nambu basis `(c_↑, c_↓, c_↓^†, -c_↑^†)`, summed
- *  over all `L·L` sites. Components 0,1 are particle (electron), 2,3 are hole.
+/** @brief Electron (particle) weight fraction of a BdG eigenvector, summed over
+ *  all `L·L` sites. Each site carries @p nc Nambu components; the first `nc/2`
+ *  are particle (electron), the last `nc/2` are hole — this covers both the
+ *  `bdg_skyrmion` 4-component basis `(c_↑, c_↓, c_↓^†, -c_↑^†)` (nc=4) and the
+ *  spinless `bdg_pwave` basis `(c, c^†)` (nc=2).
  *
  *  A genuine Majorana zero mode is its own particle-hole conjugate, so its
  *  electron and hole weights are equal and this returns ≈ 0.5. A trivial
  *  Andreev bound state is electron- or hole-dominated and deviates from 0.5.
  *
- *  @param evec  length-`4·L·L` eigenvector, row layout `4·(ix·L+iy)+a`.
+ *  @param nc    Nambu components per site (2 or 4; must be even).
+ *  @param evec  length-`nc·L·L` eigenvector, row layout `nc·(ix·L+iy)+a`.
  *  @param L     lattice linear size.
  *  @return electron fraction in `[0,1]`, or a negative value on invalid input. */
-IRREP_API double irrep_bdg_electron_fraction(const double _Complex *evec, int L);
+IRREP_API double irrep_bdg_electron_fraction(int nc, const double _Complex *evec, int L);
 
 /** @brief Fraction of a mode's total weight within radius @p R of centre
- *  `(cx, cy)` (in lattice units). High for a mode bound to a defect core. */
-IRREP_API double irrep_bdg_core_weight(const double _Complex *evec, int L,
+ *  `(cx, cy)` (lattice units). High for a mode bound to a defect core. */
+IRREP_API double irrep_bdg_core_weight(int nc, const double _Complex *evec, int L,
                                        double cx, double cy, double R);
 
-/** @brief Participation ratio in `(0,1]`: `(Σρ)² / (N·Σρ²)` over sites, with
- *  `ρ` the per-site weight. `~1/N` for a delocalized mode, small for a localized
- *  one; decreasing with system size is the hallmark of a genuinely bound mode. */
-IRREP_API double irrep_bdg_participation(const double _Complex *evec, int L);
+/** @brief Participation ratio in `(0,1]`: `(Σρ)² / (N·Σρ²)` over sites. `~1/N`
+ *  for a delocalized mode, small for a localized one; decreasing with system
+ *  size is the hallmark of a genuinely bound mode. */
+IRREP_API double irrep_bdg_participation(int nc, const double _Complex *evec, int L);
+
+/** @brief Bianco–Resta local (real-space) Chern marker, averaged over the annulus
+ *  `rlo ≤ r < rhi` about the lattice centre. `c(r) = -4π Im (P X Q Y P)_rr`, with
+ *  `P` the projector onto occupied (E<0) BdG states, `Q = 1-P`, and `X,Y` the site
+ *  position operators.
+ *
+ *  Unlike @ref irrep_bdg_bulk_chern (which needs a translation-invariant bulk),
+ *  this works on an INHOMOGENEOUS finite system — a defect, a vortex, an interface
+ *  — returning the local topological index of a chosen region. Sample a bulk annulus
+ *  away from both any core defect and the sample edge; it reads ≈ ±1 in a topological
+ *  region and ≈ 0 in a trivial one, and agrees with the momentum-space Chern number
+ *  where both apply.
+ *
+ *  Reliable when the topological gap is well-resolved on the lattice; a small gap
+ *  needs a larger `L` and a deeper bulk annulus to converge.
+ *
+ *  @param nc   Nambu components per site.
+ *  @param L    lattice linear size.
+ *  @param H    `dim×dim` (`dim = nc·L·L`) Hermitian BdG matrix, row-major. DESTROYED.
+ *  @param rlo,rhi  bulk-annulus radii (lattice units) about the centre.
+ *  @return the averaged local Chern marker, or NaN on invalid input. */
+IRREP_API double irrep_bdg_local_chern_marker(int nc, int L, double _Complex *H,
+                                              double rlo, double rhi);
 
 /** @brief 2D BdG Chern number of the uniform (translation-invariant) medium the
  *  `bdg_skyrmion` texture relaxes to: a lattice s-wave superconductor with

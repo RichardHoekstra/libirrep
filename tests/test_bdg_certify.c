@@ -41,13 +41,13 @@ int main(void) {
     /* balanced particle/hole weight on one site => electron fraction 0.5 (Majorana). */
     v[4 * 5 + 0] = 0.5; v[4 * 5 + 1] = 0.5; /* particle */
     v[4 * 5 + 2] = 0.5; v[4 * 5 + 3] = 0.5; /* hole */
-    double ef_maj = irrep_bdg_electron_fraction(v, L);
+    double ef_maj = irrep_bdg_electron_fraction(4, v, L);
     IRREP_ASSERT_NEAR(ef_maj, 0.5, 1e-12);
 
     /* purely-electron state => fraction 1.0 (a trivial electron-like ABS). */
     for (int i = 0; i < n; ++i) v[i] = 0.0;
     v[4 * 5 + 0] = 1.0;
-    double ef_abs = irrep_bdg_electron_fraction(v, L);
+    double ef_abs = irrep_bdg_electron_fraction(4, v, L);
     IRREP_ASSERT_NEAR(ef_abs, 1.0, 1e-12);
     printf("# electron_fraction: Majorana=0.5, electron-ABS=1.0 -- PASS\n");
 
@@ -55,8 +55,8 @@ int main(void) {
      * a small participation ratio. */
     for (int i = 0; i < n; ++i) v[i] = 0.0;
     v[4 * 5 + 0] = 1.0;                    /* single site (ix=1,iy=1) */
-    double core = irrep_bdg_core_weight(v, L, 1.0, 1.0, 1.0);
-    double pr = irrep_bdg_participation(v, L);
+    double core = irrep_bdg_core_weight(4, v, L, 1.0, 1.0, 1.0);
+    double pr = irrep_bdg_participation(4, v, L);
     IRREP_ASSERT_NEAR(core, 1.0, 1e-12);
     IRREP_ASSERT_NEAR(pr, 1.0 / (double)(L * L), 1e-12);
     printf("# core_weight=%.3f participation=%.4f (localized) -- PASS\n", core, pr);
