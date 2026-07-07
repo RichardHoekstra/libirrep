@@ -36,6 +36,10 @@ irrep_bdg_skyrmion_params_default(irrep_bdg_skyrmion_params_t *out,
     out->R_sky = L / 8.0;
     out->R_cutoff = L / 3.0;
     out->profile = IRREP_SKYRMION_PROFILE_TAPERED;
+    out->alpha_rashba = 0.0;   /* off => original trivial model, unchanged */
+    out->vortex_winding = 0;
+    out->vortex_xi = 2.0;
+    out->uniform_zeeman = 0;
     return IRREP_OK;
 }
 
@@ -178,6 +182,35 @@ add_hopping_bond(double _Complex *H, int dim, int site_a, int site_b, double t)
     }
 }
 
+/* Rashba spin-orbit on a directed NN bond a->b, basis (c↑,c↓,c↓†,-c↑†).
+ * dir=0 (+x): t_R = -i(α/2)σ_y ; dir=1 (+y): t_R = +i(α/2)σ_x  on the particle
+ * block. In this Nambu basis the hole block (c↓†,-c↑†) carries the opposite sign
+ * with the reversed (↓,↑) spin ordering (verified numerically against an
+ * independent standard-basis BdG: identical spectra). Hermitian conjugate added. */
+static void add_rashba_bond(double _Complex *H, int dim, int a, int b,
+                            double alpha, int dir)
+{
+    double g = alpha * 0.5;
+    int ba = 4 * a, bb = 4 * b;
+    double _Complex p01, p10;   /* particle (↑,↓)/(↓,↑) */
+    if (dir == 0) { p01 = -g;      p10 = +g; }
+    else          { p01 = I * g;   p10 = I * g; }
+    /* particle block (0,1) */
+    H[(ba + 0) * dim + (bb + 1)] += p01;  H[(bb + 1) * dim + (ba + 0)] += conj(p01);
+    H[(ba + 1) * dim + (bb + 0)] += p10;  H[(bb + 0) * dim + (ba + 1)] += conj(p10);
+    /* hole block: image under the basis map W=diag(I,iσ_y) of -conj(particle). */
+    H[(ba + 2) * dim + (bb + 3)] += -p01; H[(bb + 3) * dim + (ba + 2)] += conj(-p01);
+    H[(ba + 3) * dim + (bb + 2)] += -p10; H[(bb + 2) * dim + (ba + 3)] += conj(-p10);
+}
+
+/* s-wave pairing with a complex amplitude (for a vortex), Δ·iσ_y in his basis. */
+static void add_pairing_site(double _Complex *H, int dim, int site, double _Complex D)
+{
+    int b = 4 * site;
+    H[(b + 0) * dim + (b + 3)] += D;         H[(b + 3) * dim + (b + 0)] += conj(D);
+    H[(b + 1) * dim + (b + 2)] += -D;        H[(b + 2) * dim + (b + 1)] += -conj(D);
+}
+
 irrep_status_t
 irrep_bdg_skyrmion_build(const irrep_bdg_skyrmion_params_t *p,
                          double _Complex *H_out)
@@ -194,27 +227,49 @@ irrep_bdg_skyrmion_build(const irrep_bdg_skyrmion_params_t *p,
     irrep_status_t s = irrep_bdg_skyrmion_texture(p, S);
     if (s != IRREP_OK) { free(S); return s; }
 
+    /* Uniform-magnetization reference: replace the texture with S = ẑ. */
+    if (p->uniform_zeeman) {
+        for (int i = 0; i < L * L; ++i) { S[3*i] = 0.0; S[3*i+1] = 0.0; S[3*i+2] = 1.0; }
+    }
+
+    int use_vortex = (p->vortex_winding != 0);
+    /* When a vortex is present the on-site pairing is placed separately (with its
+     * position-dependent phase), so hand add_onsite_block a zero gap. */
+    double onsite_delta = use_vortex ? 0.0 : p->Delta_0;
+    double cx = (L - 1) / 2.0, cy = (L - 1) / 2.0;
+
     /* On-site terms. */
     for (int ix = 0; ix < L; ++ix) {
         for (int iy = 0; iy < L; ++iy) {
             int site = site_of(ix, iy, L);
             double *Sloc = &S[site * 3];
             add_onsite_block(H_out, dim, site, p->mu, p->J_sd,
-                             Sloc[0], Sloc[1], Sloc[2], p->Delta_0);
+                             Sloc[0], Sloc[1], Sloc[2], onsite_delta);
+            if (use_vortex) {
+                double r = hypot(ix - cx, iy - cy);
+                double th = atan2(iy - cy, ix - cx);
+                double _Complex Dl = p->Delta_0 * tanh(r / p->vortex_xi)
+                                     * cexp(I * (double)p->vortex_winding * th);
+                add_pairing_site(H_out, dim, site, Dl);
+            }
         }
     }
 
-    /* Open boundary NN hopping. */
+    /* Open boundary NN hopping (+ optional Rashba spin-orbit). */
     for (int ix = 0; ix < L; ++ix) {
         for (int iy = 0; iy < L; ++iy) {
             int a = site_of(ix, iy, L);
             if (ix + 1 < L) {
                 int b = site_of(ix + 1, iy, L);
                 add_hopping_bond(H_out, dim, a, b, p->t);
+                if (p->alpha_rashba != 0.0)
+                    add_rashba_bond(H_out, dim, a, b, p->alpha_rashba, 0);
             }
             if (iy + 1 < L) {
                 int b = site_of(ix, iy + 1, L);
                 add_hopping_bond(H_out, dim, a, b, p->t);
+                if (p->alpha_rashba != 0.0)
+                    add_rashba_bond(H_out, dim, a, b, p->alpha_rashba, 1);
             }
         }
     }

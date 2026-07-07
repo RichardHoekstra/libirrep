@@ -79,6 +79,22 @@ typedef struct {
     double R_sky;      /**< Skyrmion radius (BP scale). Default: L/8. */
     double R_cutoff;   /**< Texture taper-off cutoff. Default: L/3. */
     irrep_skyrmion_profile_t profile; /**< Profile selector. */
+
+    /* --- Optional ingredients for a genuinely topological host (default off:
+     *     alpha_rashba = 0 and vortex_winding = 0 reproduce the original model
+     *     bit-for-bit). A magnetic skyrmion on a plain s-wave SC has a trivial
+     *     bulk (BdG Chern number 0; see @ref irrep_bdg_bulk_chern) and binds no
+     *     protected zero mode. Two ingredients change that: Rashba spin-orbit
+     *     makes the bulk topological, and a superconducting vortex is the sharp
+     *     defect that binds a Majorana zero mode there. --- */
+    double alpha_rashba;   /**< Rashba SOC strength. 0 = original (trivial) model. */
+    int    vortex_winding; /**< Δ-phase winding at the centre. 0 = uniform pairing. */
+    double vortex_xi;      /**< Vortex core radius in sites (used iff winding ≠ 0). */
+    int    uniform_zeeman; /**< If nonzero, replace the skyrmion texture with a uniform
+                            *   out-of-plane magnetization S = ẑ. With alpha_rashba and a
+                            *   vortex this is the clean reference: a topological SC in
+                            *   which the vortex binds a genuine E≈0 Majorana zero mode
+                            *   (the smooth skyrmion texture competes with it). Default 0. */
 } irrep_bdg_skyrmion_params_t;
 
 /** @brief Initialise parameters to the canonical defaults. Caller may
